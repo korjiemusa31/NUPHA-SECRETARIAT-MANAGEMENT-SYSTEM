@@ -1,0 +1,321 @@
+# NUPHA Secretariat App (Flutter) - Project scaffold
+
+This file contains the essential project files and instructions. Save the pieces into the correct locations inside a Flutter project (created with `flutter create nupha_app`) then follow the README steps at the bottom.
+
+--- pubspec.yaml ---
+name: nupha_secretariat_app
+description: NUPHA Secretariat Management System - installable app for Android/iOS
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=2.18.0 <3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.2
+
+  # Firebase
+  firebase_core: ^2.7.0
+  firebase_auth: ^4.4.0
+  cloud_firestore: ^4.6.0
+  firebase_storage: ^11.0.0
+
+  # State management
+  provider: ^6.0.5
+
+  # File & audio
+  file_picker: ^5.2.3
+  flutter_sound: ^9.2.13
+  permission_handler: ^10.4.0
+
+  # Optional: transcribe (client-side) - you will typically use cloud function for accurate STT
+  speech_to_text: ^5.5.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+
+--- lib/main.dart ---
+import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'screens/login_screen.dart';
+
+// TODO: replace with your Firebase options or use firebase_options generated file
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  runApp(NuphaApp());
+}
+
+class NuphaApp extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'NUPHA Secretariat System',
+      theme: ThemeData(
+        primarySwatch: Colors.blue,
+        brightness: Brightness.dark,
+      ),
+      home: LoginScreen(),
+    );
+  }
+}
+
+--- lib/screens/login_screen.dart ---
+import 'package:flutter/material.dart';
+import 'president_dashboard.dart';
+import 'secgen_dashboard.dart';
+import 'finance_dashboard.dart';
+
+class LoginScreen extends StatefulWidget {
+  @override
+  _LoginScreenState createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  String? _role; // will be set after login
+
+  // For demo: simple local accounts (replace with Firebase Auth)
+  final accounts = {
+    'secgen': {'password': 'sec2025', 'role': 'Secretary General'},
+    'president': {'password': 'pres2025', 'role': 'President'},
+    'finance': {'password': 'fin2025', 'role': 'Financial Secretary'},
+  };
+
+  void _login() {
+    final u = _usernameController.text.trim();
+    final p = _passwordController.text.trim();
+    if (accounts.containsKey(u) && accounts[u]!['password'] == p) {
+      final role = accounts[u]!['role'];
+      setState(() => _role = role);
+      // navigate to a role-specific screen
+      if (role == 'Secretary General') {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => SecGenDashboard()));
+      } else if (role == 'President') {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => PresidentDashboard()));
+      } else if (role == 'Financial Secretary') {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => FinanceDashboard()));
+      }
+    } else {
+      showDialog(context: context, builder: (_) => AlertDialog(title: Text('Login Failed'), content: Text('Invalid username or password')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        padding: EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [Color(0xFF001f3f), Color(0xFF001530)], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset('assets/logo.png', height: 110),
+                SizedBox(height: 12),
+                Text('NUPHA SECRETARIAT SYSTEM MANAGEMENT APP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18), textAlign: TextAlign.center),
+                SizedBox(height: 6),
+                Text('Njala University Public Health Association — Prevention is Better than Cure', style: TextStyle(color: Colors.white70, fontSize: 12), textAlign: TextAlign.center),
+                SizedBox(height: 24),
+                TextField(controller: _usernameController, decoration: InputDecoration(labelText: 'Username', filled: true)),
+                SizedBox(height: 12),
+                TextField(controller: _passwordController, decoration: InputDecoration(labelText: 'Password', filled: true), obscureText: true),
+                SizedBox(height: 20),
+                ElevatedButton(onPressed: _login, child: Text('Login')),
+                SizedBox(height: 20),
+                // Powered by animated footer (import later)
+                AnimatedFooter(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+--- lib/screens/secgen_dashboard.dart ---
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:file_picker/file_picker.dart';
+import 'dart:io';
+import '../widgets/animated_footer.dart';
+
+class SecGenDashboard extends StatefulWidget {
+  @override
+  _SecGenDashboardState createState() => _SecGenDashboardState();
+}
+
+class _SecGenDashboardState extends State<SecGenDashboard> {
+  final FirebaseFirestore _fs = FirebaseFirestore.instance;
+  final TextEditingController _announceCtrl = TextEditingController();
+
+  Future<void> postAnnouncement() async {
+    final text = _announceCtrl.text.trim();
+    if (text.isEmpty) return;
+    await _fs.collection('announcements').add({'text': text, 'ts': FieldValue.serverTimestamp(), 'author': 'Secretary General'});
+    _announceCtrl.clear();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Announcement posted')));
+  }
+
+  Future<void> pickAndUploadFile() async {
+    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (result == null) return;
+    for (final f in result.files) {
+      final path = f.path!;
+      final fname = path.split('/').last;
+      final dest = 'uploads/admin/${DateTime.now().millisecondsSinceEpoch}_$fname';
+      final file = File(path);
+      // upload to Firebase Storage
+      await FirebaseStorage.instance.ref(dest).putFile(file);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Files uploaded')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Secretary General - Admin')),
+      body: Padding(
+        padding: EdgeInsets.all(12),
+        child: ListView(children: [
+          Card(child: Padding(padding: EdgeInsets.all(12), child: Column(children: [
+            Text('Post Announcement', style: TextStyle(fontWeight: FontWeight.bold)),
+            TextField(controller: _announceCtrl, maxLines: 3),
+            SizedBox(height: 8),
+            ElevatedButton(onPressed: postAnnouncement, child: Text('Post')),
+          ]))),
+
+          Card(child: Padding(padding: EdgeInsets.all(12), child: Column(children: [
+            Text('Student Database', style: TextStyle(fontWeight: FontWeight.bold)),
+            ElevatedButton(onPressed: () async {
+              // open Firestore collection or show link to Google Sheet
+              final snapshot = await _fs.collection('students').limit(100).get();
+              showDialog(context: context, builder: (_) => AlertDialog(content: SizedBox(width: 300, child: ListView(children: snapshot.docs.map((d) => ListTile(title: Text(d['name'] ?? ''), subtitle: Text(d['department'] ?? ''))).toList()))));
+            }, child: Text('View Students')),
+          ]))),
+
+          Card(child: Padding(padding: EdgeInsets.all(12), child: Column(children: [
+            Text('Upload Documents', style: TextStyle(fontWeight: FontWeight.bold)),
+            ElevatedButton(onPressed: pickAndUploadFile, child: Text('Pick & Upload')),
+          ]))),
+
+          SizedBox(height: 20),
+          AnimatedFooter(),
+        ]),
+      ),
+    );
+  }
+}
+
+--- lib/screens/president_dashboard.dart ---
+import 'package:flutter/material.dart';
+import '../widgets/animated_footer.dart';
+
+class PresidentDashboard extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(appBar: AppBar(title: Text('President')),
+      body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text('President view — read & comment only'), AnimatedFooter()])),
+    );
+  }
+}
+
+--- lib/screens/finance_dashboard.dart ---
+import 'package:flutter/material.dart';
+import '../widgets/animated_footer.dart';
+
+class FinanceDashboard extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(appBar: AppBar(title: Text('Financial Secretary')),
+      body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text('Finance office — upload reports here'), AnimatedFooter()])),
+    );
+  }
+}
+
+--- lib/widgets/animated_footer.dart ---
+import 'package:flutter/material.dart';
+
+class AnimatedFooter extends StatefulWidget {
+  @override
+  _AnimatedFooterState createState() => _AnimatedFooterState();
+}
+
+class _AnimatedFooterState extends State<AnimatedFooter> with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+  late Animation<Offset> _offsetAnim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: Duration(seconds: 6));
+    _offsetAnim = Tween<Offset>(begin: Offset(-1.2,0), end: Offset(1.2,0)).animate(CurvedAnimation(parent: _ctrl, curve: Curves.linear));
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(height: 40, child: ClipRect(child: Stack(children: [
+      Positioned.fill(child: Align(alignment: Alignment.center, child: SlideTransition(position: _offsetAnim, child: Text('Powered by Musa Sulaiman Korjie 77231 • Biostatistics & Epidemiology • Class of 2025/2026', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber),),),),),
+    ])));
+  }
+}
+
+--- README.md ---
+# NUPHA Secretariat App - Flutter scaffold
+
+## What is included
+- Flutter scaffold with login screen and role-based navigation
+- Secretary General dashboard with announcement posting, student DB viewer, file upload (uses Firebase Storage)
+- President and Financial Secretary placeholder screens
+- Animated golden "Powered by" footer widget
+
+## Quick start
+1. Install Flutter on your machine: https://flutter.dev/docs/get-started/install
+2. Create a new flutter project:
+   ```bash
+   flutter create nupha_app
+   cd nupha_app
+   ```
+3. Replace `pubspec.yaml` with the provided `pubspec.yaml` content and run `flutter pub get`.
+4. Copy the `lib/` files into your project `lib/` folder and add `assets/logo.png`.
+5. Set up Firebase for your project (Android & iOS) and add the generated `google-services.json` (Android) or `GoogleService-Info.plist` (iOS).
+   - Enable Firestore and Firebase Storage.
+6. In Firebase console, create these collections: `announcements`, `students`, `finance` (optional)
+7. Run the app using `flutter run` (connected device) or `flutter build apk` to build an installable APK.
+
+## Audio transcription (recommended approach)
+- Recording & upload is handled client-side using `flutter_sound` or `permission_handler`.
+- For accurate transcription, upload the audio file to Firebase Storage then trigger a Cloud Function that calls Google Cloud Speech-to-Text (or use a 3rd-party STT service). The function should write the transcript back to Firestore (e.g., `transcripts/{audioId}`).
+
+## Security & rules
+- Use Firebase Auth for real user accounts and map roles to a `roles` claim or a Firestore `users/{uid}` document containing `role`.
+- Add Firestore security rules to allow only Secretary General to write `announcements` and departmental data, allow finance uploads only by financial role, etc.
+
+## Next steps I can help with
+- Generate complete Flutter project files in a ZIP you can download (I can create and upload files in the canvas). 
+- Provide Cloud Function sample (Node.js) for audio transcription using Google Cloud Speech-to-Text.
+- Add Firebase Auth flow and role-based access control code.
+
+---
+
+# End of scaffold
